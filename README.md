@@ -28,18 +28,26 @@ O administrador é criado interativamente, sem credenciais padrão. O seed é op
 Testes: `npm test` e `npm run lint` em cada pacote; `npm run build` no frontend.
 Produção: copie `.env.example` da raiz, configure as credenciais, domínio e TLS conforme [DEPLOY.md](docs/DEPLOY.md).
 
-## Bloqueio temporário de acesso
+## Avisos da última parcela e bloqueio temporário
 
-O bloqueio vem desativado por padrão. O operador controla a suspensão pela variável
-`SERVICE_LOCK_ENABLED` do backend. Use `true` para suspender o acesso ou
-`false` para restabelecê-lo. A configuração persiste até a próxima alteração manual.
+De 10 a 13 de dezembro de 2026, o PayTrack apresenta o aviso apenas a administradores.
+De 14 a 16 de dezembro, apresenta mensagens por perfil a todos os usuários autenticados.
+O sistema funciona normalmente durante os dois períodos. As viradas ocorrem à meia-noite
+em America/Sao_Paulo.
 
-Em desenvolvimento, edite `backend/.env` e reinicie a API. No Compose, edite o
-`.env` da raiz e execute `docker compose up -d --no-deps backend` para recriar
-o serviço com a nova configuração. Em outras hospedagens, atualize a variável
-de ambiente e reaplique a configuração em todas as instâncias da API.
-Sessões ainda válidas retomam o acesso com suas permissões habituais.
+Mantenha `SERVICE_LOCK_ENABLED=false` até verificar a autorização contratual. Com
+`SERVICE_LOCK_ENABLED=true` e o pagamento ainda pendente, a suspensão começa automaticamente
+em 17/12/2026 à 00h00. O bloqueio restringe a aplicação. Operadores autorizados continuam
+podendo usar os [procedimentos de backup, exportação e restauração](docs/DEPLOY.md#backup-e-restauração)
+pelo acesso de infraestrutura.
 
-O lembrete de cobrança para administradores também está desativado. Para voltar
-a exibi-lo antes de uma suspensão, altere `PAYMENT_NOTICE_ENABLED` em
-`frontend/src/features/auth/components/PaymentNoticeModal.vue` e publique o frontend.
+Depois de confirmar o pagamento, defina `PAYMENT_CONFIRMED=true` no ambiente do backend.
+Assim que a configuração estiver ativa, a API para de emitir avisos e restabelece o acesso.
+As sessões abertas acompanham a mudança na próxima navegação, ao voltar à aba ou na próxima
+consulta de status, a cada 30 segundos em abas ativas. Sessões ainda válidas retomam suas
+permissões habituais.
+
+Em desenvolvimento, atualize `backend/.env` e reinicie a API. No Compose, atualize o
+`.env` usado pela implantação e execute `docker compose up -d --no-deps backend`
+com o mesmo arquivo de ambiente da implantação. Em outras hospedagens, reaplique a
+configuração em todas as instâncias da API.

@@ -21,6 +21,7 @@ x-api: &api
   environment: &api-env
     NODE_ENV: production
     SERVICE_LOCK_ENABLED: ${SERVICE_LOCK_ENABLED:-false}
+    PAYMENT_CONFIRMED: ${PAYMENT_CONFIRMED:-false}
     HOST: 0.0.0.0
     PORT: "3000"
     DATABASE_CLIENT: postgres

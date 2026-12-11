@@ -11,7 +11,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const url = 'http://127.0.0.1:5192'
 const password = 'TestePayTrack123'
 const generalTitle = 'Sistema temporariamente indisponível'
-const adminTitle = 'Pagamento não efetuado'
+const adminTitle = 'Sistema temporariamente bloqueado'
 
 async function login(page, name) {
   await page.getByLabel('E-mail', { exact:true }).fill(name + '@qa.test')
@@ -20,10 +20,12 @@ async function login(page, name) {
 }
 
 test('bloqueio após autenticação, sessão aberta, URLs e retorno ao serviço', { timeout: 120000 }, async t => {
+  t.mock.timers.enable({ apis:['Date'], now:new Date('2026-12-17T12:00:00-03:00') })
   process.env.FRONTEND_ORIGIN = url
   process.env.VITE_API_URL = '/api'
   const { env } = await import('../../../backend/src/config/env.js')
   assert.equal(env.SERVICE_LOCK_ENABLED, false)
+  env.PAYMENT_CONFIRMED = false
   const { app } = await import('../../../backend/src/app.js')
   const { openDatabase, closeDatabase } = await import('../../../backend/src/config/database.js')
   const { insertUser } = await import('../../../backend/src/modules/auth/auth.repository.js')
@@ -64,7 +66,7 @@ test('bloqueio após autenticação, sessão aberta, URLs e retorno ao serviço'
     page.on('console', entry => {
       if (['error', 'warning'].includes(entry.type()) && !/status of (401|423)/.test(entry.text())) errors.push(entry.text())
     })
-    await page.clock.install({ time:new Date('2026-11-16T12:00:00-03:00') })
+    await page.clock.install({ time:new Date('2026-12-17T12:00:00-03:00') })
     await page.goto(url + '/bloqueio')
     await page.getByRole('heading', { name:'Entrar', exact:true }).waitFor()
     assert.equal(page.url(), url + '/login')
@@ -96,15 +98,15 @@ test('bloqueio após autenticação, sessão aberta, URLs e retorno ao serviço'
     }
     assert.deepEqual(businessRequests, [])
     const dashboard = page.getByRole('heading', { name:'Recebimentos', exact:true })
-    const notice = page.getByRole('dialog', { name:'Atenção', exact:true })
+    const notice = page.getByRole('dialog')
     if (name === 'admin') {
       // An already open session follows both changes through the status poll.
-      env.SERVICE_LOCK_ENABLED = false
+      env.PAYMENT_CONFIRMED = true
       await page.clock.fastForward(31000)
       await dashboard.waitFor()
       assert.equal(await notice.count(), 0)
       assert.equal(page.url(), url + '/')
-      env.SERVICE_LOCK_ENABLED = true
+      env.PAYMENT_CONFIRMED = false
       await page.clock.fastForward(31000)
       await heading.waitFor()
       assert.equal(await notice.count(), 0)
