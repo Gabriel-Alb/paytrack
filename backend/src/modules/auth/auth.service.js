@@ -6,7 +6,7 @@ import { AppError, requireRecord } from '../../shared/errors/AppError.js';
 import { requestSchema, profileSchema, accessSchema } from './auth.validator.js';
 import { notifyAccessChanged } from './auth.events.js';
 import { invalidatePending } from './password-recovery.repository.js';
-import { lockedSessionUser } from './service-lock.js';
+import { sessionServiceState } from './service-lock.js';
 
 export const hashToken = (token) => createHash('sha256').update(token).digest('hex');
 export const hashPassword = (password) => argon2.hash(password, {type: argon2.argon2id,...authConfig.password});
@@ -27,6 +27,13 @@ export const safeUser = async (user) => {
   return {id:user.id,name:user.name,email:user.email,role:user.role,accessStatus:user.access_status,companies,companyIds:companies.map(company=>company.id),managedCompanyIds:companies.filter(company=>company.role==='MANAGER').map(company=>company.id)};
 };
 export const profileUser = async (user) => user.must_change_password ? safeUser(user) : ({...(await safeUser(user)),cpf:user.cpf,rg:user.rg});
+export async function sessionResponse(user, serialize = safeUser) {
+  const status = sessionServiceState(user);
+  if (status.serviceLock) return { user:status };
+  const { paymentNotice, nextServiceChangeAt } = status;
+  const serviceStatus = nextServiceChangeAt ? { paymentNotice, nextServiceChangeAt } : undefined;
+  return { user:await serialize(user), serviceStatus };
+}
 export async function updateProfile(user,input) {
   const {email} = profileSchema.parse(input);
   let result;
@@ -34,7 +41,7 @@ export async function updateProfile(user,input) {
     result = (await repo.atomic(async () => {
       (await repo.saveEmail(user.id,email));
       (await repo.audit('profile_updated',user.id,user.id));
-      return (await profileUser((await repo.byId(user.id))));
+      return sessionResponse(await repo.byId(user.id), profileUser);
     }));
   } catch (error) {
     if (error.code !== 'PERSISTENCE_UNIQUE') throw error;
@@ -113,7 +120,7 @@ export async function login(data,oldSession) {
     const session = (await newSession(user.id));
     (await repo.lastLogin(user.id));
     (await repo.audit('login_success',user.id,user.id));
-    return {...session,user:lockedSessionUser(current) ?? await safeUser(current)};
+    return {...session,...await sessionResponse(current)};
   }));
 }
 export async function logout(session,user,all=false) {

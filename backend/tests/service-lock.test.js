@@ -10,14 +10,17 @@ import { setMembership } from '../src/modules/companies/companies.repository.js'
 
 const password = 'SenhaDeTeste123';
 let passwordHash;
-const originalLock = env.SERVICE_LOCK_ENABLED;
-beforeEach(async () => {
+let originalAccess;
+beforeEach(async ({ mock }) => {
+  originalAccess = [env.SERVICE_LOCK_ENABLED, env.PAYMENT_CONFIRMED];
+  mock.timers.enable({ apis:['Date'], now:new Date('2026-12-17T00:00:00-03:00') });
   await openDatabase();
   passwordHash ??= await hashPassword(password);
   env.SERVICE_LOCK_ENABLED = true;
+  env.PAYMENT_CONFIRMED = false;
 });
 afterEach(async () => {
-  env.SERVICE_LOCK_ENABLED = originalLock;
+  [env.SERVICE_LOCK_ENABLED, env.PAYMENT_CONFIRMED] = originalAccess;
   await closeDatabase();
 });
 
@@ -36,7 +39,7 @@ async function login(email) {
   const agent = await browser();
   const { body } = await agent.post('/api/auth/login').send({ email, password }).expect(200);
   agent.set('X-CSRF-Token', body.csrfToken);
-  return { agent, user:body.user };
+  return { agent, user:body.user, serviceStatus:body.serviceStatus };
 }
 async function expectLock(call) {
   const { body } = await call.expect(423);
@@ -64,7 +67,7 @@ for (const [label, role, membership] of [
     const { agent, user } = await login(email);
     assert.deepEqual(Object.keys(user).sort(), ['id', 'serviceLock']);
     assert.equal(user.id, id);
-    assert.equal(user.serviceLock.title, role === 'admin' ? 'Pagamento não efetuado' : 'Sistema temporariamente indisponível');
+    assert.equal(user.serviceLock.title, role === 'admin' ? 'Sistema temporariamente bloqueado' : 'Sistema temporariamente indisponível');
     if (role !== 'admin') assert.doesNotMatch(JSON.stringify(user), /pagamento|cobrança|financeir/i);
     assert.deepEqual((await agent.get('/api/auth/me').expect(200)).body.user, user);
     assert.deepEqual((await agent.get('/api/auth/status').expect(200)).body, user);
@@ -108,10 +111,62 @@ test('bloqueio precede a troca obrigatória de senha e o desbloqueio restaura a 
   await database().prepare('UPDATE users SET must_change_password=1, temporary_password_expires_at=? WHERE id=?')
     .run(Date.now() + 600000, id);
   const { agent, user } = await login(email);
-  assert.equal(user.serviceLock.title, 'Pagamento não efetuado');
+  assert.equal(user.serviceLock.title, 'Sistema temporariamente bloqueado');
   await expectLock(agent.post('/api/auth/change-required-password').send({ newPassword:'NovaSenha123' }));
   env.SERVICE_LOCK_ENABLED = false;
   assert.equal((await agent.get('/api/auth/me').expect(200)).body.user.mustChangePassword, true);
   const denied = await agent.get('/api/clients').expect(403);
   assert.equal(denied.body.error.code, 'PASSWORD_CHANGE_REQUIRED');
 });
+
+for (const [role, membership, expected] of [
+  ['admin', null, ['Aviso de vencimento', 'Pagamento pendente']],
+  ['user', 'MANAGER', [null, 'Aviso importante']],
+  ['user', 'USER', [null, 'Aviso importante']],
+]) {
+  test(`calendário de São Paulo e confirmação para ${membership ?? role}`, async ({ mock }) => {
+    const { email } = await account(role, membership);
+    const setDate = (iso) => mock.timers.setTime(Date.parse(iso));
+    setDate('2026-12-10T02:59:59.999Z');
+    const { user, serviceStatus } = await login(email);
+    let agent;
+    assert.equal(serviceStatus.paymentNotice, undefined);
+    assert.equal(user.serviceLock, undefined);
+    for (const [time, title] of [
+      ['2026-12-10T03:00:00.000Z', expected[0]],
+      ['2026-12-14T02:59:59.999Z', expected[0]],
+      ['2026-12-14T03:00:00.000Z', expected[1]],
+      ['2026-12-17T02:59:59.999Z', expected[1]],
+    ]) {
+      setDate(time);
+      const loggedIn = await login(email);
+      agent = loggedIn.agent;
+      assert.equal(loggedIn.serviceStatus?.paymentNotice?.title ?? null, title, time);
+      const status = (await agent.get('/api/auth/status').expect(200)).body;
+      assert.equal(status.serviceLock, null);
+      assert.equal(status.paymentNotice?.title ?? null, title, time);
+      if (status.paymentNotice) {
+        assert.equal(status.paymentNotice.repeatMs, title === 'Pagamento pendente' ? 60000 : undefined);
+        if (role !== 'admin') assert.doesNotMatch(JSON.stringify(status), /pagamento|cobrança|financeir/i);
+      }
+      assert.deepEqual((await agent.get('/api/auth/me').expect(200)).body.serviceStatus?.paymentNotice, status.paymentNotice);
+      await agent.get('/api/clients').expect(200);
+    }
+    env.PAYMENT_CONFIRMED = true;
+    assert.equal((await agent.get('/api/auth/status').expect(200)).body.paymentNotice, undefined);
+    setDate('2026-12-17T03:00:00.000Z');
+    await agent.get('/api/clients').expect(200);
+    env.PAYMENT_CONFIRMED = false;
+    env.SERVICE_LOCK_ENABLED = false;
+    const available = (await agent.get('/api/auth/status').expect(200)).body;
+    assert.equal(available.paymentNotice, undefined);
+    assert.equal(available.serviceLock, null);
+    await agent.get('/api/clients').expect(200);
+    env.SERVICE_LOCK_ENABLED = true;
+    await expectLock(agent.get('/api/clients'));
+    assert.equal((await agent.get('/api/auth/status').expect(200)).body.paymentNotice, undefined);
+    env.PAYMENT_CONFIRMED = true;
+    assert.equal((await agent.get('/api/auth/status').expect(200)).body.serviceLock, null);
+    await agent.get('/api/clients').expect(200);
+  });
+}

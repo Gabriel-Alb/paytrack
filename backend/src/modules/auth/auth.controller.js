@@ -4,7 +4,7 @@ import { idSchema } from '../../shared/utils/validation.js';
 import { authConfig, cookieOptions } from '../../config/auth.js';
 import { accessEvents } from './auth.events.js';
 import { assertAuthenticated, loadSession } from './auth.middleware.js';
-import { lockedSessionUser } from './service-lock.js';
+import { lockedSessionUser, sessionServiceState } from './service-lock.js';
 import { administrationScope, decideAccess } from '../companies/companies.service.js';
 import { accessRevision } from './auth.repository.js';
 
@@ -26,15 +26,15 @@ export async function login(req,res) {
   const result=await service.login(validator.loginSchema.parse(req.body),req.authSession);
   if (result.denied) throw result.denied;
   setCookie(res,result.token,true);
-  res.json({user:result.user,csrfToken:result.csrfToken});
+  res.json({user:result.user,serviceStatus:result.serviceStatus,csrfToken:result.csrfToken});
 }
-export const me = async (req,res) => res.json({user:lockedSessionUser(req.user) ?? await service.profileUser(req.user)});
+export const me = async (req,res) => res.json(await service.sessionResponse(req.user, service.profileUser));
 export function sessionStatus(req,res) {
   // A passive tab must not extend the session's inactivity deadline.
   assertAuthenticated(req.user);
-  res.json({id:req.user.id, serviceLock:lockedSessionUser(req.user)?.serviceLock ?? null});
+  res.json(sessionServiceState(req.user));
 }
-export const updateProfile = async (req,res) => res.json({user:(await service.updateProfile(req.user,req.body))});
+export const updateProfile = async (req,res) => res.json(await service.updateProfile(req.user,req.body));
 export async function logout(req,res) {
   (await service.logout(req.authSession,req.user,req.path==='/logout-all'));
   clearCookie(res);
