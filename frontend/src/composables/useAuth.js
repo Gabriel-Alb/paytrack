@@ -5,10 +5,6 @@ import { request, setCsrfToken, setUnauthorizedHandler } from '../services/api.j
 const user = ref(null)
 let restoring
 let expired = () => {}
-
-function setSession({ user: profile, serviceStatus }) {
-  user.value = serviceStatus ? { ...profile, ...serviceStatus } : profile
-}
 setUnauthorizedHandler((path) => {
   user.value = null
   // The router already owns navigation during /me restoration. Redirecting here
@@ -18,7 +14,7 @@ setUnauthorizedHandler((path) => {
 export const onSessionExpired = (handler) => { expired = handler }
 export async function restoreAuth() {
   if (!restoring) restoring = request('/auth/me').then((result) => {
-    setSession(result)
+    user.value = result.user
     return user.value
   }).catch((error) => {
     user.value = null
@@ -30,25 +26,13 @@ export async function restoreAuth() {
 export function useAuth() {
   return {
     user: readonly(user),
-    async checkServiceStatus() {
-      const previous = user.value
-      if (!previous) return
-      const status = await request('/auth/status')
-      if (previous !== user.value || status?.id !== previous.id) return
-      if (status.serviceLock) user.value = status
-      else if (!previous.serviceLock) {
-        const { paymentNotice, nextServiceChangeAt } = status
-        user.value = { ...previous, paymentNotice, nextServiceChangeAt }
-      }
-      return status
-    },
     async updateProfile(body) {
       const result = await request('/auth/me',{method:'PATCH',body})
-      setSession(result)
+      user.value = result.user
     },
     async login(body) {
       const result = await request('/auth/login',{method:'POST',body})
-      setSession(result)
+      user.value = result.user
       setCsrfToken(result.csrfToken)
     },
     async logout() {
@@ -63,7 +47,7 @@ export function useAuth() {
     },
     async changeRequiredPassword(body) {
       const result = await request('/auth/change-required-password',{method:'POST',body})
-      setSession(result)
+      user.value = result.user
       setCsrfToken(result.csrfToken)
     },
   }
