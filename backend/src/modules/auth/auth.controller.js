@@ -3,8 +3,7 @@ import * as validator from './auth.validator.js';
 import { idSchema } from '../../shared/utils/validation.js';
 import { authConfig, cookieOptions } from '../../config/auth.js';
 import { accessEvents } from './auth.events.js';
-import { assertAuthenticated, loadSession } from './auth.middleware.js';
-import { lockedSessionUser, sessionServiceState } from './service-lock.js';
+import { loadSession } from './auth.middleware.js';
 import { administrationScope, decideAccess } from '../companies/companies.service.js';
 import { accessRevision } from './auth.repository.js';
 
@@ -26,15 +25,10 @@ export async function login(req,res) {
   const result=await service.login(validator.loginSchema.parse(req.body),req.authSession);
   if (result.denied) throw result.denied;
   setCookie(res,result.token,true);
-  res.json({user:result.user,serviceStatus:result.serviceStatus,csrfToken:result.csrfToken});
+  res.json({user:result.user,csrfToken:result.csrfToken});
 }
-export const me = async (req,res) => res.json(await service.sessionResponse(req.user, service.profileUser));
-export function sessionStatus(req,res) {
-  // A passive tab must not extend the session's inactivity deadline.
-  assertAuthenticated(req.user);
-  res.json(sessionServiceState(req.user));
-}
-export const updateProfile = async (req,res) => res.json(await service.updateProfile(req.user,req.body));
+export const me = async (req,res) => res.json({user:(await service.profileUser(req.user))});
+export const updateProfile = async (req,res) => res.json({user:(await service.updateProfile(req.user,req.body))});
 export async function logout(req,res) {
   (await service.logout(req.authSession,req.user,req.path==='/logout-all'));
   clearCookie(res);
@@ -60,7 +54,6 @@ export async function watchUsers(req,res) {
     checking = checking.then(async () => {
       if (res.destroyed || res.writableEnded) return;
       await loadSession(req,res,() => {});
-      if (lockedSessionUser(req.user)) return res.end();
       const current = await state();
       if (res.destroyed || res.writableEnded) return;
       // Keep the connection alive without asking the browser to reload unchanged lists.
